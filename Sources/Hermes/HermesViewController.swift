@@ -217,19 +217,38 @@ class HermesViewController: NSViewController {
     private static var cachedCommands: [String: CommandEntry]?
     private static var cachedFlat: [FlatCommand]?
 
+    // Built-in root modes live in Swift, not JSON. keyDown intercepts 'a'/'w'
+    // at root; these entries just make them visible in the grid.
+    private static let appModeSentinel = "__hermes:app-mode"
+    private static let windowModeSentinel = "__hermes:window-mode"
+
+    private static let builtinRoot: [String: CommandEntry] = [
+        "a": .action(title: "+apps", command: CommandSpec("__hermes:app-mode"), dynamicTitle: nil),
+        "w": .action(title: "+windows", command: CommandSpec("__hermes:window-mode"), dynamicTitle: nil),
+    ]
+
+    /// Merge built-ins into a root menu — display only. They are deliberately
+    /// kept out of flatCommands so the sentinels can never reach the shell
+    /// from search mode.
+    private static func withBuiltins(_ menu: [String: CommandEntry]) -> [String: CommandEntry] {
+        menu.merging(builtinRoot) { _, builtin in builtin }
+    }
+
     private func loadCommands() {
         // Phase 1: Show cached results instantly if available, otherwise show raw JSON parse
         if let cached = Self.cachedCommands, let cachedFlat = Self.cachedFlat {
-            rootCommands = cached
-            currentMenu = cached
+            let shown = Self.withBuiltins(cached)
+            rootCommands = shown
+            currentMenu = shown
             flatCommands = cachedFlat
-            commandMenuView.setItems(cached)
+            commandMenuView.setItems(shown)
         } else {
             let raw = CommandLoader.load()
-            rootCommands = raw
-            currentMenu = raw
+            let shown = Self.withBuiltins(raw)
+            rootCommands = shown
+            currentMenu = shown
             flatCommands = CommandLoader.flattenCommands(raw)
-            commandMenuView.setItems(raw)
+            commandMenuView.setItems(shown)
         }
 
         // Phase 2: Refresh in background (re-reads JSON + resolves generators/dynamic titles)
@@ -241,10 +260,11 @@ class HermesViewController: NSViewController {
                 guard let self = self else { return }
                 Self.cachedCommands = resolved
                 Self.cachedFlat = flat
-                self.rootCommands = resolved
+                let shown = Self.withBuiltins(resolved)
+                self.rootCommands = shown
                 if self.menuStack.isEmpty {
-                    self.currentMenu = resolved
-                    self.commandMenuView.setItems(resolved)
+                    self.currentMenu = shown
+                    self.commandMenuView.setItems(shown)
                 }
                 self.flatCommands = flat
             }
@@ -267,6 +287,15 @@ class HermesViewController: NSViewController {
     private func handleMenuSelection(key: String, entry: CommandEntry) {
         switch entry {
         case .action(_, let command, _):
+            // Built-in root modes: enter the mode instead of shelling out
+            if command.cmd == Self.appModeSentinel {
+                enterAppMode()
+                return
+            }
+            if command.cmd == Self.windowModeSentinel {
+                enterWindowMode()
+                return
+            }
             onExecute?(command, currentStayOpen)
         case .submenu(let desc, let items, let stayOpen):
             menuStack.append((name: desc, items: currentMenu, stayOpen: currentStayOpen))
