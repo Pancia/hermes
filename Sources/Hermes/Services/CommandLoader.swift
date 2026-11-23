@@ -106,7 +106,7 @@ enum CommandLoader {
 
     static func buildVpcMenu() -> CommandEntry {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        let vpcDir = "\(home)/dotfiles/vpc"
+        let vpcDir = "\(home)/AKR/vpc"
         var items: [String: CommandEntry] = [:]
 
         guard let files = try? FileManager.default.contentsOfDirectory(atPath: vpcDir) else {
