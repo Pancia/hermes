@@ -18,9 +18,12 @@ enum AppScanner {
         // Try cache first
         if let cached = loadCache() {
             completion(cached)
-            // Refresh recency in background
-            refreshRecency(cached) { updated in
-                DispatchQueue.main.async { completion(updated) }
+            // Rescan in background, so apps installed or removed since the
+            // cache was written show up, then refresh recency.
+            DispatchQueue.global(qos: .utility).async {
+                refreshRecency(scanApps()) { updated in
+                    DispatchQueue.main.async { completion(updated) }
+                }
             }
             return
         }
