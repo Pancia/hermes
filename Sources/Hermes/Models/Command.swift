@@ -5,6 +5,7 @@ enum ExecutionMode {
     case background    // run silently, discard output
     case shell         // open terminal, exit when done
     case interactive   // open terminal, drop into shell after
+    case panel         // run, and show the output inside Hermes
 }
 
 struct CommandSpec {
@@ -31,6 +32,7 @@ struct DynamicTitle {
 ///   "echo hi"                    — background (default)
 ///   {"shell": "vim foo"}         — terminal, exits when done
 ///   {"interactive": "agenda 24"} — terminal, drops into interactive shell after
+///   {"panel": "mem-by-app"}      — output shown inside Hermes (R reruns it)
 enum CommandEntry {
     case action(title: String, command: CommandSpec, dynamicTitle: DynamicTitle? = nil)
     case submenu(desc: String, items: [String: CommandEntry], stayOpen: Bool = false)

@@ -10,7 +10,34 @@ enum ShellExecutor {
             executeShell(spec.cmd)
         case .interactive:
             executeInteractive(spec.cmd)
+        case .panel:
+            break // shown inside Hermes; HermesViewController runs it
         }
+    }
+
+    /// Run through fish and return stdout + stderr and the exit status.
+    /// FORCE_COLOR asks scripts for ANSI color even though stdout is a pipe.
+    static func capture(_ command: String) -> (output: String, status: Int32) {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/fish")
+        task.arguments = ["-c", command]
+        var env = ProcessInfo.processInfo.environment
+        env["FORCE_COLOR"] = "1"
+        env["COLUMNS"] = "100"
+        env.removeValue(forKey: "NO_COLOR")
+        task.environment = env
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+        do {
+            try task.run()
+        } catch {
+            return ("could not start fish: \(error.localizedDescription)", -1)
+        }
+        // Read before waiting, so a large output cannot fill the pipe and stall.
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        task.waitUntilExit()
+        return (String(decoding: data, as: UTF8.self), task.terminationStatus)
     }
 
     /// Run in background, discard output

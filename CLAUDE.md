@@ -54,6 +54,7 @@ Each entry is `[title, command]`. Both title and command can be a plain string o
 - `"echo hi"` — runs in background (default), stdout/stderr discarded
 - `{"shell": "vim foo"}` — opens in Ghostty, exits when done
 - `{"interactive": "agenda 24"}` — opens in Ghostty, drops into interactive shell after
+- `{"panel": "mem-by-app 10"}` — runs via `fish -c` and shows stdout+stderr inside Hermes (R reruns, C copies, ESC back). Sets `FORCE_COLOR=1` and `COLUMNS=100`; basic ANSI colors and bold render
 
 **Title objects** — use object key to resolve title dynamically:
 - `"calendar"` — static title

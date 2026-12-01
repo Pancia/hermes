@@ -6,6 +6,7 @@ enum HermesMode {
     case search
     case app
     case window
+    case output
 }
 
 /// Root NSViewController managing mode switching and keyboard dispatch
@@ -41,6 +42,12 @@ class HermesViewController: NSViewController {
     private let windowListView = WindowListView()
     private let windowSearchField = NSTextField()
 
+    // Output mode ({"panel": "cmd"})
+    private let outputView = OutputPanelView()
+    private var outputTitle = ""
+    private var outputCommand: CommandSpec?
+    private var outputRun = 0
+
     // MARK: - Lifecycle
 
     override func loadView() {
@@ -75,6 +82,9 @@ class HermesViewController: NSViewController {
         windowListView.isHidden = true
         windowSearchField.isHidden = true
         appGridView.isHidden = true
+        outputView.isHidden = true
+        outputView.showMessage("")
+        outputCommand = nil
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
     }
 
@@ -117,7 +127,13 @@ class HermesViewController: NSViewController {
         commandSearchView.isHidden = true
         commandSearchView.translatesAutoresizingMaskIntoConstraints = false
         commandSearchView.onExecute = { [weak self] cmd in
-            self?.onExecute?(cmd.command, false)
+            guard let self = self else { return }
+            if cmd.command.mode == .panel {
+                self.exitSearchMode()
+                self.enterOutputMode(title: cmd.label, command: cmd.command)
+                return
+            }
+            self.onExecute?(cmd.command, false)
         }
         commandSearchView.onCancel = { [weak self] in
             self?.exitSearchMode()
@@ -151,6 +167,11 @@ class HermesViewController: NSViewController {
             self?.onFocusWindow?(window.id)
         }
         view.addSubview(windowListView)
+
+        // Command output (hidden by default)
+        outputView.isHidden = true
+        outputView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(outputView)
 
         // Footer — bottom
         footerLabel.font = Theme.smallFont
@@ -205,6 +226,12 @@ class HermesViewController: NSViewController {
             windowListView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             windowListView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             windowListView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
+
+            // Command output (below breadcrumb)
+            outputView.topAnchor.constraint(equalTo: breadcrumbLabel.bottomAnchor, constant: 12),
+            outputView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
+            outputView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
+            outputView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
 
             // Footer
             footerLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -padding),
@@ -286,7 +313,11 @@ class HermesViewController: NSViewController {
 
     private func handleMenuSelection(key: String, entry: CommandEntry) {
         switch entry {
-        case .action(_, let command, _):
+        case .action(let title, let command, _):
+            if command.mode == .panel {
+                enterOutputMode(title: title, command: command)
+                return
+            }
             // Built-in root modes: enter the mode instead of shelling out
             if command.cmd == Self.appModeSentinel {
                 enterAppMode()
@@ -361,6 +392,8 @@ class HermesViewController: NSViewController {
                 exitAppMode()
             case .window:
                 exitWindowMode()
+            case .output:
+                exitOutputMode()
             case .command:
                 onClose?()
             }
@@ -380,6 +413,11 @@ class HermesViewController: NSViewController {
 
         // In window mode, keyboard is handled via the search field delegate
         if mode == .window {
+            return
+        }
+
+        if mode == .output {
+            handleOutputKey(event, chars: chars)
             return
         }
 
@@ -505,6 +543,73 @@ class HermesViewController: NSViewController {
         appGridView.isHidden = true
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
         commandMenuView.setItems(currentMenu)
+        commandMenuView.clearSelection()
+        view.window?.makeFirstResponder(view)
+    }
+
+    // MARK: - Output Mode
+
+    private func enterOutputMode(title: String, command: CommandSpec) {
+        mode = .output
+        outputTitle = title
+        outputCommand = command
+        commandMenuView.isHidden = true
+        outputView.isHidden = false
+        footerLabel.stringValue = "ESC back  |  R refresh  |  C copy"
+        view.window?.makeFirstResponder(view)
+        runOutputCommand()
+    }
+
+    private func runOutputCommand() {
+        guard let command = outputCommand else { return }
+        outputRun += 1
+        let run = outputRun
+        breadcrumbLabel.stringValue = "\(breadcrumbPath) > \(outputTitle)  ·  running…"
+        if outputView.plainText.isEmpty {
+            outputView.showMessage("Running \(command.cmd) …")
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ShellExecutor.capture(command.cmd)
+            DispatchQueue.main.async { [weak self] in
+                // Ignore a run that finished after ESC or a newer refresh.
+                guard let self = self, self.mode == .output, run == self.outputRun else { return }
+                var text = result.output
+                if result.status != 0 {
+                    text += "\n\u{1b}[31mexit status \(result.status)\u{1b}[0m\n"
+                }
+                self.outputView.showOutput(text)
+                let time = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .short)
+                self.breadcrumbLabel.stringValue = "\(self.breadcrumbPath) > \(self.outputTitle)  ·  updated \(time)"
+            }
+        }
+    }
+
+    private var breadcrumbPath: String {
+        menuStack.isEmpty ? "Hermes" : menuStack.map { $0.name }.joined(separator: " > ")
+    }
+
+    private func handleOutputKey(_ event: NSEvent, chars: String) {
+        let key = chars.lowercased()
+        if event.keyCode == 51 { // Delete — back, like ESC
+            exitOutputMode()
+        } else if key == "r" {
+            runOutputCommand()
+        } else if key == "c" {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(outputView.plainText, forType: .string)
+            footerLabel.stringValue = "ESC back  |  R refresh  |  copied"
+        }
+    }
+
+    private func exitOutputMode() {
+        mode = .command
+        outputRun += 1
+        outputCommand = nil
+        outputView.isHidden = true
+        outputView.showMessage("")
+        commandMenuView.isHidden = false
+        updateBreadcrumb()
+        footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
         commandMenuView.clearSelection()
         view.window?.makeFirstResponder(view)
     }

@@ -74,7 +74,7 @@ enum CommandLoader {
         return nil
     }
 
-    /// Parse the command slot: string, [string], or {"shell"/"interactive": "cmd"}
+    /// Parse the command slot: string, [string], or {"shell"/"interactive"/"panel": "cmd"}
     static func parseCommandSpec(_ value: Any) -> CommandSpec? {
         if let cmd = value as? String {
             return CommandSpec(cmd)
@@ -88,6 +88,9 @@ enum CommandLoader {
             }
             if let cmd = dict["interactive"] {
                 return CommandSpec(cmd, mode: .interactive)
+            }
+            if let cmd = dict["panel"] {
+                return CommandSpec(cmd, mode: .panel)
             }
         }
         return nil
