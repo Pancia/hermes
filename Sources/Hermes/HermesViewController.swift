@@ -488,6 +488,10 @@ class HermesViewController: NSViewController {
         AppScanner.loadApps { [weak self] apps in
             guard let self = self, self.mode == .app else { return }
             self.appGridView.setApps(apps)
+            // The background refresh can land after typing starts; keep the filter.
+            if !self.appSearchQuery.isEmpty {
+                self.appGridView.filterApps(self.appSearchQuery)
+            }
         }
     }
 

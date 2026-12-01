@@ -6,11 +6,16 @@ enum AppScanner {
         .appendingPathComponent(".cache/app-icons").path
     static let appCacheFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".cache/hermes/apps.json").path
+    /// Scanned at the top level and one folder deep (Utilities, browser web apps).
     static let appDirs = [
         "/Applications",
         FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path,
         "/System/Applications",
         "/System/Library/CoreServices/Applications",
+    ]
+    /// Single apps that live in folders too noisy to scan.
+    static let extraApps = [
+        "/System/Library/CoreServices/Finder.app",
     ]
 
     /// Load apps — returns cached immediately, refreshes recency in background
@@ -19,9 +24,11 @@ enum AppScanner {
         if let cached = loadCache() {
             completion(cached)
             // Rescan in background, so apps installed or removed since the
-            // cache was written show up, then refresh recency.
+            // cache was written show up, then refresh recency. Skip the
+            // second redraw when nothing changed.
             DispatchQueue.global(qos: .utility).async {
                 refreshRecency(scanApps()) { updated in
+                    guard !sameOrder(updated, cached) else { return }
                     DispatchQueue.main.async { completion(updated) }
                 }
             }
@@ -39,25 +46,52 @@ enum AppScanner {
         }
     }
 
+    private static func sameOrder(_ a: [AppInfo], _ b: [AppInfo]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { $0.path == $1.path }
+    }
+
     static func scanApps() -> [AppInfo] {
         let fm = FileManager.default
         var apps: [AppInfo] = []
         var seen: Set<String> = []
 
+        func add(_ path: String) {
+            let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
+            guard !seen.contains(name) else { return }
+            seen.insert(name)
+            apps.append(AppInfo(name: name, path: path, icon: getIconPath(name), lastUsed: nil))
+        }
+
+        // Top-level apps first, so they win over a same-named app in a subfolder.
+        var subdirs: [String] = []
         for dir in appDirs {
             guard let contents = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-            for file in contents where file.hasSuffix(".app") {
-                let name = file.replacingOccurrences(of: ".app", with: "")
-                guard !seen.contains(name) else { continue }
-                seen.insert(name)
+            for file in contents.sorted() {
                 let path = "\(dir)/\(file)"
-                let iconPath = getIconPath(name)
-                apps.append(AppInfo(name: name, path: path, icon: iconPath, lastUsed: nil))
+                if file.hasSuffix(".app") {
+                    add(path)
+                } else if !file.hasPrefix("."), isDirectory(path) {
+                    subdirs.append(path)
+                }
             }
+        }
+        for dir in subdirs {
+            guard let contents = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            for file in contents.sorted() where file.hasSuffix(".app") {
+                add("\(dir)/\(file)")
+            }
+        }
+        for path in extraApps where fm.fileExists(atPath: path) {
+            add(path)
         }
 
         apps.sort { $0.name.lowercased() < $1.name.lowercased() }
         return apps
+    }
+
+    private static func isDirectory(_ path: String) -> Bool {
+        var isDir: ObjCBool = false
+        return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
 
     static func getIconPath(_ appName: String) -> String {
@@ -107,14 +141,22 @@ enum AppScanner {
         }
     }
 
-    /// Load icon as NSImage
+    /// Decoded icons, keyed by app path. Main thread only.
+    private static var iconImages: [String: NSImage] = [:]
+
+    /// Load icon as NSImage (memoized, so grid rebuilds do not reread files)
     static func loadIcon(for app: AppInfo) -> NSImage? {
+        if let image = iconImages[app.path] { return image }
         guard let iconPath = app.icon else { return nil }
+        let image: NSImage?
         if FileManager.default.fileExists(atPath: iconPath) {
-            return NSImage(contentsOfFile: iconPath)
+            image = NSImage(contentsOfFile: iconPath)
+        } else {
+            // Try NSWorkspace icon
+            image = NSWorkspace.shared.icon(forFile: app.path)
         }
-        // Try NSWorkspace icon
-        return NSWorkspace.shared.icon(forFile: app.path)
+        iconImages[app.path] = image
+        return image
     }
 
     // MARK: - Cache
@@ -138,17 +180,9 @@ enum AppScanner {
     static func refreshRecency(_ apps: [AppInfo], completion: @escaping ([AppInfo]) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             var updated = apps
-            let group = DispatchGroup()
-
             for i in updated.indices {
-                group.enter()
-                queryLastUsed(path: updated[i].path) { timestamp in
-                    updated[i].lastUsed = timestamp
-                    group.leave()
-                }
+                updated[i].lastUsed = queryLastUsed(path: updated[i].path)
             }
-
-            group.wait()
 
             // Sort by recency
             updated.sort { a, b in
@@ -163,25 +197,13 @@ enum AppScanner {
         }
     }
 
-    static func queryLastUsed(path: String, completion: @escaping (Double?) -> Void) {
-        DispatchQueue.global(qos: .utility).async {
-            let output = ShellExecutor.runSync("/usr/bin/mdls", args: ["-name", "kMDItemLastUsedDate", path])
-            if output.contains("(null)") {
-                completion(nil)
-                return
-            }
-            // Parse "kMDItemLastUsedDate = 2024-01-15 10:30:00 +0000"
-            if let range = output.range(of: "\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}", options: .regularExpression) {
-                let dateStr = String(output[range])
-                let formatter = DateFormatter()
-                formatter.dateFormat = "yyyy-MM-dd HH:mm:ss"
-                formatter.timeZone = TimeZone(identifier: "UTC")
-                if let date = formatter.date(from: dateStr) {
-                    completion(date.timeIntervalSince1970)
-                    return
-                }
-            }
-            completion(nil)
+    /// Spotlight's last-used date, read in-process. (One `mdls` process per
+    /// app took about 3 seconds for 160 apps; this takes about 0.1 second.)
+    static func queryLastUsed(path: String) -> Double? {
+        guard let item = MDItemCreateWithURL(nil, URL(fileURLWithPath: path) as CFURL),
+              let date = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date else {
+            return nil
         }
+        return date.timeIntervalSince1970
     }
 }

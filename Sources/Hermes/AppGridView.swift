@@ -131,8 +131,13 @@ class AppGridView: NSView {
         updateHighlights()
     }
 
+    private var lastLayoutSize: NSSize = .zero
+
     override func layout() {
         super.layout()
+        // Rebuild only when the size changes; data changes rebuild themselves.
+        guard bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
         rebuildGrid()
     }
 }
