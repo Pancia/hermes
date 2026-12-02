@@ -65,20 +65,7 @@ class AppItemView: NSView {
         appInfo = app
         nameLabel.stringValue = app.name
 
-        // Load icon
-        if let image = AppScanner.loadIcon(for: app) {
-            iconView.image = image
-        } else {
-            // Fallback: generic app icon
-            iconView.image = NSWorkspace.shared.icon(forFile: app.path)
-            // Try extracting in background
-            AppScanner.extractIcon(appPath: app.path, appName: app.name) { [weak self] path in
-                guard let self = self, let path = path else { return }
-                if let img = NSImage(contentsOfFile: path) {
-                    self.iconView.image = img
-                }
-            }
-        }
+        iconView.image = AppScanner.loadIcon(for: app)
     }
 
     override func draw(_ dirtyRect: NSRect) {

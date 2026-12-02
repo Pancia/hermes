@@ -30,9 +30,13 @@ enum CommandResolver {
         }
     }
 
+    /// Seconds a title command may run. One that hangs would otherwise block
+    /// the background refresh for good, on every panel open.
+    static let titleTimeout: TimeInterval = 5
+
     static func resolveDynamicTitle(_ dt: DynamicTitle) -> String {
         guard let shellPath = shells[dt.shell] else { return "(?)" }
-        let output = ShellExecutor.runSync(shellPath, args: ["-c", dt.cmd])
+        let output = ShellExecutor.runSync(shellPath, args: ["-c", dt.cmd], timeout: titleTimeout)
         let trimmed = output.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? "(?)" : trimmed
     }

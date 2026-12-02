@@ -76,8 +76,11 @@ enum ShellExecutor {
         try? task.run()
     }
 
-    /// Run a command synchronously and return stdout
-    static func runSync(_ executable: String, args: [String]) -> String {
+    /// Run a command synchronously and return stdout. Blocks the calling
+    /// thread, so call it off the main thread when the command may be slow.
+    /// With a `timeout`, a command still running after that many seconds is
+    /// stopped (with its child processes) and the result is "".
+    static func runSync(_ executable: String, args: [String], timeout: TimeInterval? = nil) -> String {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: executable)
         task.arguments = args
@@ -86,11 +89,44 @@ enum ShellExecutor {
         task.standardError = FileHandle.nullDevice
         do {
             try task.run()
-            task.waitUntilExit()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
-            return String(data: data, encoding: .utf8) ?? ""
         } catch {
             return ""
         }
+        let reader = pipe.fileHandleForReading
+
+        guard let timeout = timeout else {
+            // Read before waiting, so a large output cannot fill the pipe and stall.
+            let data = reader.readDataToEndOfFile()
+            task.waitUntilExit()
+            return String(data: data, encoding: .utf8) ?? ""
+        }
+
+        // Read on another thread, so this one can give up at the deadline.
+        let box = DataBox()
+        let done = DispatchSemaphore(value: 0)
+        DispatchQueue.global(qos: .utility).async {
+            box.data = reader.readDataToEndOfFile()
+            done.signal()
+        }
+        if done.wait(timeout: .now() + timeout) == .timedOut {
+            // A shell runs the command as its child, and the child holds the
+            // pipe open, so stop the children as well as the shell.
+            let pid = task.processIdentifier
+            let pkill = Process()
+            pkill.executableURL = URL(fileURLWithPath: "/usr/bin/pkill")
+            pkill.arguments = ["-TERM", "-P", String(pid)]
+            try? pkill.run()
+            pkill.waitUntilExit()
+            task.terminate()
+            return ""
+        }
+        task.waitUntilExit()
+        return String(data: box.data, encoding: .utf8) ?? ""
+    }
+
+    /// Hands the reader thread's result back to runSync. The semaphore orders
+    /// the write before the read.
+    private final class DataBox {
+        var data = Data()
     }
 }

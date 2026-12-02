@@ -1,9 +1,7 @@
 import AppKit
 
-/// Scans /Applications dirs, extracts icons, caches results
+/// Scans /Applications dirs, loads icons, caches the app list
 enum AppScanner {
-    static let iconCacheDir = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".cache/app-icons").path
     static let appCacheFile = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".cache/hermes/apps.json").path
     /// Scanned at the top level and one folder deep (Utilities, browser web apps).
@@ -59,7 +57,7 @@ enum AppScanner {
             let name = ((path as NSString).lastPathComponent as NSString).deletingPathExtension
             guard !seen.contains(name) else { return }
             seen.insert(name)
-            apps.append(AppInfo(name: name, path: path, icon: getIconPath(name), lastUsed: nil))
+            apps.append(AppInfo(name: name, path: path, lastUsed: nil))
         }
 
         // Top-level apps first, so they win over a same-named app in a subfolder.
@@ -94,67 +92,16 @@ enum AppScanner {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
 
-    static func getIconPath(_ appName: String) -> String {
-        let safeName = appName.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: " ", with: "_")
-        return "\(iconCacheDir)/\(safeName).png"
-    }
-
-    /// Extract icon from app bundle to cache (async)
-    static func extractIcon(appPath: String, appName: String, completion: ((String?) -> Void)? = nil) {
-        let iconPath = getIconPath(appName)
-        let fm = FileManager.default
-
-        // Already cached
-        if fm.fileExists(atPath: iconPath) {
-            completion?(iconPath)
-            return
-        }
-
-        DispatchQueue.global(qos: .utility).async {
-            // Find .icns file
-            let resourcesDir = "\(appPath)/Contents/Resources"
-            guard let files = try? fm.contentsOfDirectory(atPath: resourcesDir) else {
-                completion?(nil)
-                return
-            }
-
-            guard let icnsFile = files.first(where: { $0.hasSuffix(".icns") }) else {
-                completion?(nil)
-                return
-            }
-
-            let icnsPath = "\(resourcesDir)/\(icnsFile)"
-
-            // Ensure cache dir exists
-            try? fm.createDirectory(atPath: iconCacheDir, withIntermediateDirectories: true)
-
-            // Extract with sips
-            let output = ShellExecutor.runSync("/usr/bin/sips", args: [
-                "-s", "format", "png",
-                "-z", "96", "96",
-                icnsPath, "--out", iconPath
-            ])
-
-            DispatchQueue.main.async {
-                completion?(fm.fileExists(atPath: iconPath) ? iconPath : nil)
-            }
-        }
-    }
-
-    /// Decoded icons, keyed by app path. Main thread only.
+    /// Icons, keyed by app path. Main thread only.
     private static var iconImages: [String: NSImage] = [:]
 
-    /// Load icon as NSImage (memoized, so grid rebuilds do not reread files)
-    static func loadIcon(for app: AppInfo) -> NSImage? {
+    /// The app's icon as Finder shows it (memoized, so grid rebuilds do not
+    /// ask again). NSWorkspace reads the bundle's declared icon, including
+    /// asset-catalog icons; guessing an .icns file in Resources often picked a
+    /// document icon instead.
+    static func loadIcon(for app: AppInfo) -> NSImage {
         if let image = iconImages[app.path] { return image }
-        guard let iconPath = app.icon else { return nil }
-        let image: NSImage?
-        if FileManager.default.fileExists(atPath: iconPath) {
-            image = NSImage(contentsOfFile: iconPath)
-        } else {
-            // Try NSWorkspace icon
-            image = NSWorkspace.shared.icon(forFile: app.path)
-        }
+        let image = NSWorkspace.shared.icon(forFile: app.path)
         iconImages[app.path] = image
         return image
     }
