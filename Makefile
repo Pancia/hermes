@@ -16,11 +16,13 @@ install: build
 		codesign --force -s - --identifier org.pancia.hermes $(BIN); \
 	fi
 
+# hs waits for its stdin to close, which never happens in some callers (Claude's
+# Bash tool), so give it /dev/null. "-": a failed alert must not stop the install.
 restart:
-	@hs -c 'hs.alert.show("Hermes: rebuilding...")'
+	-@timeout 15 hs -c 'hs.alert.show("Hermes: rebuilding...")' </dev/null
 	@$(MAKE) install
 	service restart hermes
-	@hs -c 'hs.alert.show("Hermes: back up")'
+	-@timeout 15 hs -c 'hs.alert.show("Hermes: back up")' </dev/null
 
 # Show every app icon in the real grid; fail if memory goes over the limit.
 # Run by hand after a change to views, images or caches. Not part of install.
