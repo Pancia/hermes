@@ -2,7 +2,11 @@ import AppKit
 
 /// Single app cell: 48x48 rounded icon + centered label below
 class AppItemView: NSView {
-    private let iconView = NSImageView()
+    // Sized from the start: an NSImageView that gets its image while its frame
+    // is zero prepares a 1024px copy (4 MB per icon). `make check-memory`
+    // catches this.
+    private let iconView = NSImageView(
+        frame: NSRect(x: 0, y: 0, width: Theme.appIconSize, height: Theme.appIconSize))
     private let nameLabel = NSTextField(labelWithString: "")
 
     var isHighlighted = false {

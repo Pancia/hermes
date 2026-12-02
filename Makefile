@@ -22,4 +22,9 @@ restart:
 	service restart hermes
 	@hs -c 'hs.alert.show("Hermes: back up")'
 
-.PHONY: build install restart
+# Show every app icon in the real grid; fail if memory goes over the limit.
+# Run by hand after a change to views, images or caches. Not part of install.
+check-memory: build
+	@.build/release/Hermes --check-memory
+
+.PHONY: build install restart check-memory

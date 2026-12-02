@@ -8,6 +8,7 @@ Native macOS command launcher (AppKit + Carbon hotkey). Replaces the old Hammers
 make restart          # Build release, install, restart service (or: rebuild-hermes)
 make build            # Build release only
 make install          # Build + install binary
+make check-memory     # Show every app icon, fail over 100 MB; run after changes to views, images or caches
 ```
 
 Note: `make` can be called directly from the Bash tool — no need to wrap in `fish -c` or use `-C`.
