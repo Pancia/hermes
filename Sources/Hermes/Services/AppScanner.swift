@@ -22,12 +22,16 @@ enum AppScanner {
         if let cached = loadCache() {
             completion(cached)
             // Rescan in background, so apps installed or removed since the
-            // cache was written show up, then refresh recency. Skip the
-            // second redraw when nothing changed.
+            // cache was written show up, then refresh recency and look for
+            // updated apps. Skip the second redraw when nothing changed.
             DispatchQueue.global(qos: .utility).async {
                 refreshRecency(scanApps()) { updated in
-                    guard !sameOrder(updated, cached) else { return }
-                    DispatchQueue.main.async { completion(updated) }
+                    let dates = updated.map { ($0.path, modifiedDate($0.path)) }
+                    DispatchQueue.main.async {
+                        let iconsDropped = dropStaleIcons(dates)
+                        guard iconsDropped || !sameOrder(updated, cached) else { return }
+                        completion(updated)
+                    }
                 }
             }
             return
@@ -92,17 +96,39 @@ enum AppScanner {
         return FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
     }
 
-    /// Icons, keyed by app path. Main thread only.
-    private static var iconImages: [String: NSImage] = [:]
+    /// The app bundle's modified date. macOS's own icon cache goes by this date
+    /// too: until it changes, NSWorkspace returns the old icon, so checking
+    /// files inside the bundle would gain nothing.
+    private static func modifiedDate(_ appPath: String) -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: appPath))?[.modificationDate] as? Date
+    }
+
+    /// Icons, keyed by app path, with the app's modified date from just before
+    /// the icon was read. Main thread only.
+    private static var iconImages: [String: (image: NSImage, modified: Date?)] = [:]
+
+    /// Forget the icons of apps that changed since their icon was read, so the
+    /// next redraw reads them again. Returns whether any were dropped.
+    private static func dropStaleIcons(_ dates: [(String, Date?)]) -> Bool {
+        var dropped = false
+        for (path, modified) in dates {
+            if let known = iconImages[path], known.modified != modified {
+                iconImages[path] = nil
+                dropped = true
+            }
+        }
+        return dropped
+    }
 
     /// The app's icon as Finder shows it (memoized, so grid rebuilds do not
     /// ask again). NSWorkspace reads the bundle's declared icon, including
     /// asset-catalog icons; guessing an .icns file in Resources often picked a
     /// document icon instead.
     static func loadIcon(for app: AppInfo) -> NSImage {
-        if let image = iconImages[app.path] { return image }
+        if let known = iconImages[app.path] { return known.image }
+        let modified = modifiedDate(app.path)
         let image = NSWorkspace.shared.icon(forFile: app.path)
-        iconImages[app.path] = image
+        iconImages[app.path] = (image, modified)
         return image
     }
 
