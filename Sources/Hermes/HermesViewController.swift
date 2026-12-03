@@ -24,8 +24,9 @@ class HermesViewController: NSViewController {
     private var mode: HermesMode = .command
     private var rootCommands: [String: CommandEntry] = [:]
     private var currentMenu: [String: CommandEntry] = [:]
-    private var menuStack: [(name: String, items: [String: CommandEntry], stayOpen: Bool)] = []
+    private var menuStack: [(name: String, items: [String: CommandEntry], stayOpen: Bool, live: LivePanel?)] = []
     private var currentStayOpen = false
+    private var currentLive: LivePanel?
     private var flatCommands: [FlatCommand] = []
 
     // MARK: - Views
@@ -48,6 +49,14 @@ class HermesViewController: NSViewController {
     private var outputCommand: CommandSpec?
     private var outputRun = 0
 
+    // Live panel (a submenu's "_panel"): outputView under the buttons
+    private var outputTopFull: NSLayoutConstraint!
+    private var outputTopBelowGrid: NSLayoutConstraint!
+    private var liveTimer: Timer?
+    private var liveRun = 0             // goes up on stop, so late results are dropped
+    private var liveBusy = false
+    private var liveAgain = false       // a refresh was asked for while one ran
+
     // MARK: - Lifecycle
 
     override func loadView() {
@@ -66,10 +75,12 @@ class HermesViewController: NSViewController {
     }
 
     func prepareForShow() {
+        stopLivePanel()
         loadCommands()
         mode = .command
         menuStack.removeAll()
         currentStayOpen = false
+        currentLive = nil
         currentMenu = rootCommands
         appSearchQuery = ""
         searchField.isHidden = true
@@ -185,6 +196,11 @@ class HermesViewController: NSViewController {
         footerLabel.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerLabel)
 
+        outputTopFull = outputView.topAnchor.constraint(equalTo: breadcrumbLabel.bottomAnchor, constant: 12)
+        outputTopBelowGrid = outputView.topAnchor.constraint(equalTo: commandMenuView.topAnchor)
+        // A menu too tall to leave room squeezes the panel, not the window.
+        outputTopBelowGrid.priority = .defaultHigh
+
         NSLayoutConstraint.activate([
             // Breadcrumb
             breadcrumbLabel.topAnchor.constraint(equalTo: view.topAnchor, constant: padding),
@@ -227,8 +243,8 @@ class HermesViewController: NSViewController {
             windowListView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             windowListView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
 
-            // Command output (below breadcrumb)
-            outputView.topAnchor.constraint(equalTo: breadcrumbLabel.bottomAnchor, constant: 12),
+            // Command output (below breadcrumb; a live panel moves it below the buttons)
+            outputTopFull,
             outputView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
             outputView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
             outputView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
@@ -328,13 +344,15 @@ class HermesViewController: NSViewController {
                 return
             }
             onExecute?(command, currentStayOpen)
-        case .submenu(let desc, let items, let stayOpen):
-            menuStack.append((name: desc, items: currentMenu, stayOpen: currentStayOpen))
+        case .submenu(let desc, let items, let stayOpen, let live):
+            menuStack.append((name: desc, items: currentMenu, stayOpen: currentStayOpen, live: currentLive))
             currentStayOpen = stayOpen
+            currentLive = live
             currentMenu = items
             commandMenuView.setItems(currentMenu)
             commandMenuView.clearSelection()
             updateBreadcrumb()
+            startLivePanel()
         }
     }
 
@@ -345,14 +363,81 @@ class HermesViewController: NSViewController {
         }
         currentMenu = prev.items
         currentStayOpen = prev.stayOpen
+        currentLive = prev.live
         commandMenuView.setItems(currentMenu)
         commandMenuView.clearSelection()
         updateBreadcrumb()
+        startLivePanel()
+    }
+
+    // MARK: - Live Panel
+
+    /// Show the current menu's "_panel", or clear the last one if it has none.
+    private func startLivePanel() {
+        stopLivePanel()
+        guard let live = currentLive else { return }
+        outputTopFull.isActive = false
+        outputTopBelowGrid.constant = commandMenuView.gridHeight + 12
+        outputTopBelowGrid.isActive = true
+        outputView.isHidden = false
+        refreshLivePanel()
+        if let interval = live.refresh {
+            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+                guard let self = self, !self.liveBusy else { return }
+                self.refreshLivePanel()
+            }
+            RunLoop.main.add(timer, forMode: .common)
+            liveTimer = timer
+        }
+    }
+
+    /// Stop the timer and take the panel off screen. Hermes never quits, so every
+    /// way out of the menu must come through here, also hiding the window.
+    /// Leaves outputView as output mode needs it. Does nothing if no panel shows.
+    func stopLivePanel() {
+        liveTimer?.invalidate()
+        liveTimer = nil
+        liveRun += 1
+        liveBusy = false
+        liveAgain = false
+        guard outputTopBelowGrid.isActive else { return }
+        outputTopBelowGrid.isActive = false
+        outputTopFull.isActive = true
+        outputView.isHidden = true
+        outputView.showMessage("")
+    }
+
+    /// Rerun the panel command now. Does nothing when no live panel shows.
+    func refreshLivePanel() {
+        guard outputTopBelowGrid.isActive, let live = currentLive else { return }
+        if liveBusy {
+            liveAgain = true
+            return
+        }
+        liveBusy = true
+        let run = liveRun
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ShellExecutor.capture(live.cmd)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, run == self.liveRun else { return }
+                self.liveBusy = false
+                var text = result.output
+                if result.status != 0 {
+                    text += "\n\u{1b}[31mexit status \(result.status)\u{1b}[0m\n"
+                }
+                self.outputView.updateOutput(text)
+                if self.liveAgain {
+                    self.liveAgain = false
+                    self.refreshLivePanel()
+                }
+            }
+        }
     }
 
     // MARK: - Search Mode
 
     private func enterSearchMode() {
+        stopLivePanel()
         mode = .search
         breadcrumbLabel.isHidden = true
         commandMenuView.isHidden = true
@@ -371,6 +456,7 @@ class HermesViewController: NSViewController {
         commandMenuView.setItems(currentMenu)
         commandMenuView.clearSelection()
         view.window?.makeFirstResponder(view)
+        startLivePanel()
     }
 
     // MARK: - Keyboard Handling
@@ -550,6 +636,7 @@ class HermesViewController: NSViewController {
     // MARK: - Output Mode
 
     private func enterOutputMode(title: String, command: CommandSpec) {
+        stopLivePanel()
         mode = .output
         outputTitle = title
         outputCommand = command
@@ -612,6 +699,7 @@ class HermesViewController: NSViewController {
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
         commandMenuView.clearSelection()
         view.window?.makeFirstResponder(view)
+        startLivePanel()
     }
 
     // MARK: - Window Mode

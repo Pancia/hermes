@@ -18,6 +18,13 @@ struct CommandSpec {
     }
 }
 
+/// A command whose output a submenu shows under its buttons:
+/// "_panel": "cmd", and "_refresh": seconds to rerun it while it is on screen.
+struct LivePanel {
+    let cmd: String
+    let refresh: TimeInterval?  // nil: only on entry and after a button's command
+}
+
 /// How to resolve a dynamic title
 struct DynamicTitle {
     let shell: String  // "fish", "bash", etc.
@@ -35,7 +42,7 @@ struct DynamicTitle {
 ///   {"panel": "mem-by-app"}      — output shown inside Hermes (R reruns it)
 enum CommandEntry {
     case action(title: String, command: CommandSpec, dynamicTitle: DynamicTitle? = nil)
-    case submenu(desc: String, items: [String: CommandEntry], stayOpen: Bool = false)
+    case submenu(desc: String, items: [String: CommandEntry], stayOpen: Bool = false, live: LivePanel? = nil)
 
     var isSubmenu: Bool {
         if case .submenu = self { return true }
@@ -45,7 +52,7 @@ enum CommandEntry {
     var title: String {
         switch self {
         case .action(let title, _, _): return title
-        case .submenu(let desc, _, _): return desc
+        case .submenu(let desc, _, _, _): return desc
         }
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 
-/// Scrollable, read-only monospace text for `{"panel": "cmd"}` commands.
+/// Scrollable, read-only monospace text for `{"panel": "cmd"}` commands and for
+/// a submenu's live `"_panel"`.
 /// Renders basic ANSI SGR codes: reset, bold, dim, and the 8 + 8 bright colors.
 class OutputPanelView: NSView {
     private let scrollView = NSScrollView()
@@ -47,6 +48,14 @@ class OutputPanelView: NSView {
         textView.textStorage?.setAttributedString(NSAttributedString(
             string: message,
             attributes: [.font: Self.font, .foregroundColor: Theme.textDim]))
+    }
+
+    /// Replace the text but stay at the same scroll position.
+    func updateOutput(_ output: String) {
+        let rendered = ANSIRenderer.render(output)
+        guard textView.textStorage?.isEqual(to: rendered) != true else { return }
+        plainText = rendered.string
+        textView.textStorage?.setAttributedString(rendered)
     }
 
     func showOutput(_ output: String) {

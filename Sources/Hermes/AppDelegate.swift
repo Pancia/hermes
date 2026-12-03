@@ -40,7 +40,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             if !stayOpen || command.mode != .background {
                 self?.hidePanel()
             }
-            ShellExecutor.execute(command)
+            ShellExecutor.execute(command) {
+                self?.viewController.refreshLivePanel()
+            }
         }
         viewController.onLaunchApp = { [weak self] appName in
             self?.hidePanel()
@@ -88,6 +90,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func hidePanel() {
         panel.orderOut(nil)
+        viewController.stopLivePanel()
         if let monitor = clickMonitor {
             NSEvent.removeMonitor(monitor)
             clickMonitor = nil

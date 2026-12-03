@@ -2,10 +2,11 @@ import Foundation
 
 /// Executes shell commands — interactive ones in Ghostty, background ones via fish
 enum ShellExecutor {
-    static func execute(_ spec: CommandSpec) {
+    /// `completion` runs on the main thread when a background command ends.
+    static func execute(_ spec: CommandSpec, completion: (() -> Void)? = nil) {
         switch spec.mode {
         case .background:
-            executeBackground(spec.cmd)
+            executeBackground(spec.cmd, completion: completion)
         case .shell:
             executeShell(spec.cmd)
         case .interactive:
@@ -41,7 +42,7 @@ enum ShellExecutor {
     }
 
     /// Run in background, discard output
-    static func executeBackground(_ command: String) {
+    static func executeBackground(_ command: String, completion: (() -> Void)? = nil) {
         DispatchQueue.global(qos: .userInitiated).async {
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/fish")
@@ -50,6 +51,9 @@ enum ShellExecutor {
             task.standardError = FileHandle.nullDevice
             try? task.run()
             task.waitUntilExit()
+            if let completion = completion {
+                DispatchQueue.main.async(execute: completion)
+            }
         }
     }
 

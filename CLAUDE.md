@@ -57,6 +57,11 @@ Each entry is `[title, command]`. Both title and command can be a plain string o
 - `{"interactive": "agenda 24"}` — opens in Ghostty, drops into interactive shell after
 - `{"panel": "mem-by-app 10"}` — runs via `fish -c` and shows stdout+stderr inside Hermes (R reruns, C copies, ESC back). Sets `FORCE_COLOR=1` and `COLUMNS=100`; basic ANSI colors and bold render
 
+**Submenu options** — keys next to `_desc`:
+- `"_stay": true` — keeps Hermes open after a background command
+- `"_panel": "cmus-panel"` — shows the command's output under the buttons, which keep working. Reruns after each background command
+- `"_refresh": 1` — also reruns `_panel` every N seconds while the menu shows (least 0.5). Every way out of the menu must call `stopLivePanel()`, or the timer runs on while Hermes is hidden
+
 **Title objects** — use object key to resolve title dynamically:
 - `"calendar"` — static title
 - `{"shell:fish": "~/bin/get_status"}` — runs command via fish, uses stdout as title
@@ -73,3 +78,12 @@ The canonical config is `~/dotfiles/rcs/hermes-commands.json` (hard-linked to `~
 ## Caching
 
 Commands are cached in memory after first load. Subsequent opens show cached commands instantly, then refresh generators and dynamic titles in the background.
+
+## Ideas
+
+Anthony's open ideas for this project. This project has no `altera/` folder, so they live here.
+
+- In a session in this project, remind Anthony of these ideas, briefly, at a natural moment.
+- When an idea is done or dropped, move its line to `ideas-archive.md` (create it if missing) with the date and the outcome. Do not delete it.
+
+<!-- one line per idea: - YYYY-MM-DD · idea, with his own detail and timing -->

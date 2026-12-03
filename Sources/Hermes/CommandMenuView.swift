@@ -104,6 +104,16 @@ class CommandMenuView: NSView {
 
     // MARK: - Grid Layout
 
+    private static let spacing: CGFloat = 6
+    private static let vPadding: CGFloat = 8
+    private static let rowHeight: CGFloat = 38
+
+    /// Height the buttons take from the top of this view.
+    var gridHeight: CGFloat {
+        let rows = (sortedKeys.count + Theme.gridColumns - 1) / Theme.gridColumns
+        return Self.vPadding + CGFloat(rows) * (Self.rowHeight + Self.spacing)
+    }
+
     private func rebuildGrid() {
         // Remove old views
         for view in itemViews {
@@ -112,12 +122,12 @@ class CommandMenuView: NSView {
         itemViews.removeAll()
 
         let columns = Theme.gridColumns
-        let spacing: CGFloat = 6
+        let spacing = Self.spacing
         let hPadding: CGFloat = 12
-        let vPadding: CGFloat = 8
+        let vPadding = Self.vPadding
         let availableWidth = bounds.width - hPadding * 2 - spacing * CGFloat(columns - 1)
         let colWidth = availableWidth / CGFloat(columns)
-        let rowHeight: CGFloat = 38
+        let rowHeight = Self.rowHeight
 
         for (i, key) in sortedKeys.enumerated() {
             guard let entry = items[key] else { continue }

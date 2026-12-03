@@ -43,9 +43,13 @@ enum CommandLoader {
         if let dict = value as? [String: Any] {
             let desc = dict["_desc"] as? String ?? "+"
             let stayOpen = dict["_stay"] as? Bool ?? false
+            let live = (dict["_panel"] as? String).map { cmd in
+                // A tiny or zero interval would keep a shell running constantly.
+                LivePanel(cmd: cmd, refresh: (dict["_refresh"] as? Double).map { max($0, 0.5) })
+            }
             let items = parseMenu(dict)
             if !items.isEmpty {
-                return .submenu(desc: desc, items: items, stayOpen: stayOpen)
+                return .submenu(desc: desc, items: items, stayOpen: stayOpen, live: live)
             }
         }
 
@@ -261,7 +265,7 @@ enum CommandLoader {
             switch entry {
             case .action(let title, let command, _):
                 results.append(FlatCommand(key: key, label: title, command: command, path: path, keyPath: keyPath + [key]))
-            case .submenu(let desc, let items, _):
+            case .submenu(let desc, let items, _, _):
                 results.append(contentsOf: flattenCommands(items, path: path + [desc], keyPath: keyPath + [key]))
             }
         }
