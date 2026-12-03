@@ -50,9 +50,10 @@ class OutputPanelView: NSView {
             attributes: [.font: Self.font, .foregroundColor: Theme.textDim]))
     }
 
-    /// Replace the text but stay at the same scroll position.
+    /// Replace the text but stay at the same scroll position. Drops the newline
+    /// at the end: it would take one line of the little room under the buttons.
     func updateOutput(_ output: String) {
-        let rendered = ANSIRenderer.render(output)
+        let rendered = ANSIRenderer.render(output.hasSuffix("\n") ? String(output.dropLast()) : output)
         guard textView.textStorage?.isEqual(to: rendered) != true else { return }
         plainText = rendered.string
         textView.textStorage?.setAttributedString(rendered)
