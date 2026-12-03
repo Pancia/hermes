@@ -11,14 +11,15 @@ enum ShellExecutor {
             executeShell(spec.cmd)
         case .interactive:
             executeInteractive(spec.cmd)
-        case .panel:
+        case .panel, .pick:
             break // shown inside Hermes; HermesViewController runs it
         }
     }
 
     /// Run through fish and return stdout + stderr and the exit status.
     /// FORCE_COLOR asks scripts for ANSI color even though stdout is a pipe.
-    static func capture(_ command: String) -> (output: String, status: Int32) {
+    /// With `input`, the command gets those lines on stdin.
+    static func capture(_ command: String, input: [String]? = nil) -> (output: String, status: Int32) {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/fish")
         task.arguments = ["-c", command]
@@ -30,10 +31,18 @@ enum ShellExecutor {
         let pipe = Pipe()
         task.standardOutput = pipe
         task.standardError = pipe
+        let inputPipe = input.map { _ in Pipe() }
+        if let inputPipe = inputPipe { task.standardInput = inputPipe }
         do {
             try task.run()
         } catch {
             return ("could not start fish: \(error.localizedDescription)", -1)
+        }
+        if let input = input, let writer = inputPipe?.fileHandleForWriting {
+            // A command that exits without reading must not end Hermes by SIGPIPE.
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+            try? writer.write(contentsOf: Data((input.joined(separator: "\n") + "\n").utf8))
+            try? writer.close()
         }
         // Read before waiting, so a large output cannot fill the pipe and stall.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()

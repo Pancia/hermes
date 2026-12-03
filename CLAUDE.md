@@ -45,6 +45,7 @@ Config is hot-reloaded every time the panel opens — no restart needed for comm
 | `:` | Search | Fuzzy search all commands |
 | `a` (root) | App | App launcher with icon grid |
 | `w` (root) | Window | Yabai window switcher |
+| TAB / Enter | Pick | Mark a row / run the entry's command with the marked rows |
 | ESC | Any | Close panel / exit mode |
 
 ## Command JSON Format
@@ -56,6 +57,7 @@ Each entry is `[title, command]`. Both title and command can be a plain string o
 - `{"shell": "vim foo"}` — opens in Ghostty, exits when done
 - `{"interactive": "agenda 24"}` — opens in Ghostty, drops into interactive shell after
 - `{"panel": "mem-by-app 10"}` — runs via `fish -c` and shows stdout+stderr inside Hermes (R reruns, C copies, ESC back). Sets `FORCE_COLOR=1` and `COLUMNS=100`; basic ANSI colors and bold render
+- `{"pick": "list-cmd", "run": "cmd"}` — shows list-cmd's lines (`name` or `name<tab>detail`) in `PickListView` to filter and mark, then runs cmd with the chosen names on stdin and shows its last output line in the breadcrumb. Enter takes the marked rows, or the highlighted one when none is marked
 
 **Submenu options** — keys next to `_desc`:
 - `"_stay": true` — keeps Hermes open after a background command

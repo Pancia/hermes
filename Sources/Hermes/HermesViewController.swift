@@ -7,6 +7,7 @@ enum HermesMode {
     case app
     case window
     case output
+    case pick
 }
 
 /// Root NSViewController managing mode switching and keyboard dispatch
@@ -48,6 +49,12 @@ class HermesViewController: NSViewController {
     private var outputTitle = ""
     private var outputCommand: CommandSpec?
     private var outputRun = 0
+
+    // Pick mode ({"pick": "list cmd", "run": "cmd"})
+    private let pickView = PickListView()
+    private var pickTitle = ""
+    private var pickCommand: CommandSpec?
+    private var pickRun = 0             // goes up on entry and exit, so late lists are dropped
 
     // Live panel (a submenu's "_panel"): outputView under the buttons
     private var outputTopFull: NSLayoutConstraint!
@@ -96,6 +103,9 @@ class HermesViewController: NSViewController {
         outputView.isHidden = true
         outputView.showMessage("")
         outputCommand = nil
+        pickView.isHidden = true
+        pickCommand = nil
+        pickRun += 1
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
     }
 
@@ -144,6 +154,11 @@ class HermesViewController: NSViewController {
                 self.enterOutputMode(title: cmd.label, command: cmd.command)
                 return
             }
+            if cmd.command.mode == .pick {
+                self.exitSearchMode()
+                self.enterPickMode(title: cmd.label, command: cmd.command)
+                return
+            }
             self.onExecute?(cmd.command, false)
         }
         commandSearchView.onCancel = { [weak self] in
@@ -183,6 +198,14 @@ class HermesViewController: NSViewController {
         outputView.isHidden = true
         outputView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(outputView)
+
+        // Pick list (hidden by default)
+        pickView.isHidden = true
+        pickView.translatesAutoresizingMaskIntoConstraints = false
+        pickView.onCancel = { [weak self] in self?.exitPickMode() }
+        pickView.onChoose = { [weak self] values in self?.runPick(values) }
+        pickView.onMarksChanged = { [weak self] count in self?.updatePickBreadcrumb(marked: count) }
+        view.addSubview(pickView)
 
         // Footer — bottom
         footerLabel.font = Theme.smallFont
@@ -248,6 +271,12 @@ class HermesViewController: NSViewController {
             outputView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
             outputView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
             outputView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
+
+            // Pick list (below breadcrumb)
+            pickView.topAnchor.constraint(equalTo: breadcrumbLabel.bottomAnchor, constant: 8),
+            pickView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
+            pickView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
+            pickView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
 
             // Footer
             footerLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -padding),
@@ -332,6 +361,10 @@ class HermesViewController: NSViewController {
         case .action(let title, let command, _):
             if command.mode == .panel {
                 enterOutputMode(title: title, command: command)
+                return
+            }
+            if command.mode == .pick {
+                enterPickMode(title: title, command: command)
                 return
             }
             // Built-in root modes: enter the mode instead of shelling out
@@ -480,6 +513,8 @@ class HermesViewController: NSViewController {
                 exitWindowMode()
             case .output:
                 exitOutputMode()
+            case .pick:
+                exitPickMode()
             case .command:
                 onClose?()
             }
@@ -497,8 +532,8 @@ class HermesViewController: NSViewController {
             return
         }
 
-        // In window mode, keyboard is handled via the search field delegate
-        if mode == .window {
+        // In window and pick mode, keyboard is handled via the search field delegate
+        if mode == .window || mode == .pick {
             return
         }
 
@@ -694,6 +729,82 @@ class HermesViewController: NSViewController {
         outputCommand = nil
         outputView.isHidden = true
         outputView.showMessage("")
+        commandMenuView.isHidden = false
+        updateBreadcrumb()
+        footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
+        commandMenuView.clearSelection()
+        view.window?.makeFirstResponder(view)
+        startLivePanel()
+    }
+
+    // MARK: - Pick Mode
+
+    private func enterPickMode(title: String, command: CommandSpec) {
+        guard let listCmd = command.listCmd else { return }
+        stopLivePanel()
+        mode = .pick
+        pickTitle = title
+        pickCommand = command
+        pickRun += 1
+        let run = pickRun
+        commandMenuView.isHidden = true
+        pickView.isHidden = false
+        pickView.activate(message: "Loading…")
+        updatePickBreadcrumb(marked: 0)
+        footerLabel.stringValue = "ESC back  |  \u{2191}\u{2193} navigate  |  TAB mark  |  ENTER choose"
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ShellExecutor.capture(listCmd)
+            let items = result.status == 0 ? Self.parsePickItems(result.output) : []
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, run == self.pickRun else { return }
+                self.pickView.setItems(items, emptyMessage: result.status == 0
+                    ? "Nothing matches" : "Failed: \(Self.lastLine(result.output))")
+            }
+        }
+    }
+
+    private static func parsePickItems(_ output: String) -> [PickItem] {
+        // Spaces around a value are part of it: the command needs it unchanged.
+        output.split(separator: "\n").map { line in
+            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+            return PickItem(value: String(parts[0]), detail: parts.count > 1 ? String(parts[1]) : "")
+        }
+    }
+
+    private static func lastLine(_ output: String) -> String {
+        output.split(separator: "\n").last.map(String.init) ?? "no output"
+    }
+
+    private func updatePickBreadcrumb(marked: Int) {
+        let suffix = marked > 0 ? "  ·  \(marked) marked" : ""
+        breadcrumbLabel.stringValue = "\(breadcrumbPath) > \(pickTitle)\(suffix)"
+    }
+
+    /// Run the command with the chosen values, back in the menu it came from.
+    private func runPick(_ values: [String]) {
+        guard let command = pickCommand else { return }
+        exitPickMode()
+        let working = "\(breadcrumbPath)  ·  working…"
+        breadcrumbLabel.stringValue = working
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ShellExecutor.capture(command.cmd, input: values)
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                self.refreshLivePanel()
+                // Leave the breadcrumb alone if the user has moved on.
+                guard self.breadcrumbLabel.stringValue == working else { return }
+                let line = Self.lastLine(result.output)
+                self.breadcrumbLabel.stringValue = "\(self.breadcrumbPath)  ·  " + (result.status == 0 ? line : "failed: \(line)")
+            }
+        }
+        if !currentStayOpen { onClose?() }
+    }
+
+    private func exitPickMode() {
+        mode = .command
+        pickRun += 1
+        pickCommand = nil
+        pickView.isHidden = true
         commandMenuView.isHidden = false
         updateBreadcrumb()
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"

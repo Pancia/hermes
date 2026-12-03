@@ -6,15 +6,18 @@ enum ExecutionMode {
     case shell         // open terminal, exit when done
     case interactive   // open terminal, drop into shell after
     case panel         // run, and show the output inside Hermes
+    case pick          // choose rows from a list, then run with them on stdin
 }
 
 struct CommandSpec {
     let cmd: String
     let mode: ExecutionMode
+    let listCmd: String?  // .pick: prints the rows, "value" or "value<tab>detail"
 
-    init(_ cmd: String, mode: ExecutionMode = .background) {
+    init(_ cmd: String, mode: ExecutionMode = .background, listCmd: String? = nil) {
         self.cmd = cmd
         self.mode = mode
+        self.listCmd = listCmd
     }
 }
 
@@ -40,6 +43,7 @@ struct DynamicTitle {
 ///   {"shell": "vim foo"}         — terminal, exits when done
 ///   {"interactive": "agenda 24"} — terminal, drops into interactive shell after
 ///   {"panel": "mem-by-app"}      — output shown inside Hermes (R reruns it)
+///   {"pick": "list", "run": "x"} — choose from list's lines; x gets them on stdin
 enum CommandEntry {
     case action(title: String, command: CommandSpec, dynamicTitle: DynamicTitle? = nil)
     case submenu(desc: String, items: [String: CommandEntry], stayOpen: Bool = false, live: LivePanel? = nil)
