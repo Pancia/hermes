@@ -8,6 +8,7 @@ enum HermesMode {
     case window
     case output
     case pick
+    case form
 }
 
 /// Root NSViewController managing mode switching and keyboard dispatch
@@ -55,6 +56,12 @@ class HermesViewController: NSViewController {
     private var pickTitle = ""
     private var pickCommand: CommandSpec?
     private var pickRun = 0             // goes up on entry and exit, so late lists are dropped
+
+    // Form mode ({"form": "load cmd", "run": "cmd"})
+    private let formView = FormView()
+    private var formCommand: CommandSpec?
+    private var formRun = 0             // goes up on entry and exit, so late results are dropped
+    private var formSaving = false
 
     // Live panel (a submenu's "_panel"): outputView under the buttons
     private var outputTopFull: NSLayoutConstraint!
@@ -106,6 +113,10 @@ class HermesViewController: NSViewController {
         pickView.isHidden = true
         pickCommand = nil
         pickRun += 1
+        formView.isHidden = true
+        formView.clear(message: "")
+        formCommand = nil
+        formRun += 1
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
     }
 
@@ -159,6 +170,11 @@ class HermesViewController: NSViewController {
                 self.enterPickMode(title: cmd.label, command: cmd.command)
                 return
             }
+            if cmd.command.mode == .form {
+                self.exitSearchMode()
+                self.enterFormMode(title: cmd.label, command: cmd.command)
+                return
+            }
             self.onExecute?(cmd.command, false)
         }
         commandSearchView.onCancel = { [weak self] in
@@ -206,6 +222,13 @@ class HermesViewController: NSViewController {
         pickView.onChoose = { [weak self] values in self?.runPick(values) }
         pickView.onMarksChanged = { [weak self] count in self?.updatePickBreadcrumb(marked: count) }
         view.addSubview(pickView)
+
+        // Form (hidden by default)
+        formView.isHidden = true
+        formView.translatesAutoresizingMaskIntoConstraints = false
+        formView.onCancel = { [weak self] in self?.exitFormMode() }
+        formView.onSave = { [weak self] context, values in self?.saveForm(context: context, values: values) }
+        view.addSubview(formView)
 
         // Footer — bottom
         footerLabel.font = Theme.smallFont
@@ -277,6 +300,12 @@ class HermesViewController: NSViewController {
             pickView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
             pickView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
             pickView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
+
+            // Form (below breadcrumb)
+            formView.topAnchor.constraint(equalTo: breadcrumbLabel.bottomAnchor, constant: 12),
+            formView.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: padding),
+            formView.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -padding),
+            formView.bottomAnchor.constraint(equalTo: footerLabel.topAnchor, constant: -8),
 
             // Footer
             footerLabel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -padding),
@@ -367,6 +396,10 @@ class HermesViewController: NSViewController {
                 enterPickMode(title: title, command: command)
                 return
             }
+            if command.mode == .form {
+                enterFormMode(title: title, command: command)
+                return
+            }
             // Built-in root modes: enter the mode instead of shelling out
             if command.cmd == Self.appModeSentinel {
                 enterAppMode()
@@ -386,6 +419,15 @@ class HermesViewController: NSViewController {
             commandMenuView.clearSelection()
             updateBreadcrumb()
             startLivePanel()
+        }
+    }
+
+    /// Enter submenus by key path. Stops at a key that is not a submenu, so an
+    /// open request from another program can never run an entry.
+    func openMenu(keys: [String]) {
+        for key in keys {
+            guard let entry = currentMenu[key], entry.isSubmenu else { return }
+            handleMenuSelection(key: key, entry: entry)
         }
     }
 
@@ -515,6 +557,8 @@ class HermesViewController: NSViewController {
                 exitOutputMode()
             case .pick:
                 exitPickMode()
+            case .form:
+                exitFormMode()
             case .command:
                 onClose?()
             }
@@ -532,8 +576,8 @@ class HermesViewController: NSViewController {
             return
         }
 
-        // In window and pick mode, keyboard is handled via the search field delegate
-        if mode == .window || mode == .pick {
+        // In these modes the text fields' delegates handle the keyboard
+        if mode == .window || mode == .pick || mode == .form {
             return
         }
 
@@ -740,7 +784,7 @@ class HermesViewController: NSViewController {
     // MARK: - Pick Mode
 
     private func enterPickMode(title: String, command: CommandSpec) {
-        guard let listCmd = command.listCmd else { return }
+        guard let listCmd = command.loadCmd else { return }
         stopLivePanel()
         mode = .pick
         pickTitle = title
@@ -805,6 +849,84 @@ class HermesViewController: NSViewController {
         pickRun += 1
         pickCommand = nil
         pickView.isHidden = true
+        commandMenuView.isHidden = false
+        updateBreadcrumb()
+        footerLabel.stringValue = "ESC close  |  DEL back  |  : search"
+        commandMenuView.clearSelection()
+        view.window?.makeFirstResponder(view)
+        startLivePanel()
+    }
+
+    // MARK: - Form Mode
+
+    private func enterFormMode(title: String, command: CommandSpec) {
+        guard let loadCmd = command.loadCmd else { return }
+        stopLivePanel()
+        mode = .form
+        formCommand = command
+        formSaving = false
+        formRun += 1
+        let run = formRun
+        commandMenuView.isHidden = true
+        formView.isHidden = false
+        formView.clear(message: "Loading…")
+        breadcrumbLabel.stringValue = "\(breadcrumbPath) > \(title)"
+        footerLabel.stringValue = "ESC cancel  |  \u{2191}\u{2193} field  |  TAB complete or next  |  ENTER save"
+        view.window?.makeFirstResponder(view)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ShellExecutor.capture(loadCmd)
+            let spec = result.status == 0
+                ? try? JSONDecoder().decode(FormSpec.self, from: Data(result.output.utf8)) : nil
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, run == self.formRun else { return }
+                if let spec = spec {
+                    self.breadcrumbLabel.stringValue += "  ·  \(spec.title)"
+                    self.formView.show(spec)
+                } else {
+                    self.formView.clear(message: "")
+                    self.formView.showStatus("Failed: \(Self.lastLine(result.output))", failed: true)
+                }
+            }
+        }
+    }
+
+    /// Run the command with the changed values. The form stays until it succeeds,
+    /// so a failure does not lose what was typed.
+    private func saveForm(context: String, values: [String: String]) {
+        guard let command = formCommand, !formSaving else { return }
+        if values.isEmpty {
+            exitFormMode()
+            return
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["context": context, "values": values]) else { return }
+        formSaving = true
+        formView.showStatus("Saving…")
+        let run = formRun
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = ShellExecutor.capture(command.cmd, input: [String(decoding: data, as: UTF8.self)])
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self else { return }
+                // After ESC the save still ends; show its result in the live panel.
+                self.refreshLivePanel()
+                guard run == self.formRun else { return }
+                self.formSaving = false
+                let line = Self.lastLine(result.output)
+                if result.status == 0 {
+                    self.exitFormMode()
+                    self.breadcrumbLabel.stringValue = "\(self.breadcrumbPath)  ·  \(line)"
+                } else {
+                    self.formView.showStatus("Failed: \(line)", failed: true)
+                }
+            }
+        }
+    }
+
+    private func exitFormMode() {
+        mode = .command
+        formRun += 1
+        formCommand = nil
+        formView.isHidden = true
+        formView.clear(message: "")
         commandMenuView.isHidden = false
         updateBreadcrumb()
         footerLabel.stringValue = "ESC close  |  DEL back  |  : search"

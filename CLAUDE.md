@@ -46,7 +46,12 @@ Config is hot-reloaded every time the panel opens — no restart needed for comm
 | `a` (root) | App | App launcher with icon grid |
 | `w` (root) | Window | Yabai window switcher |
 | TAB / Enter | Pick | Mark a row / run the entry's command with the marked rows |
+| TAB / Enter | Form | Complete the text, or next field / save |
 | ESC | Any | Close panel / exit mode |
+
+## Opening at a Menu
+
+Other programs open Hermes at a submenu by posting the distributed notification `org.pancia.hermes.open` with the key path (`m`) as its object. `AppDelegate` listens; it opens submenus only and never runs an entry. The Hammerspoon cmus menubar item (`~/dotfiles/lib/lua/seeds/cmus.lua`) uses it.
 
 ## Command JSON Format
 
@@ -58,6 +63,7 @@ Each entry is `[title, command]`. Both title and command can be a plain string o
 - `{"interactive": "agenda 24"}` — opens in Ghostty, drops into interactive shell after
 - `{"panel": "mem-by-app 10"}` — runs via `fish -c` and shows stdout+stderr inside Hermes (R reruns, C copies, ESC back). Sets `FORCE_COLOR=1` and `COLUMNS=100`; basic ANSI colors and bold render
 - `{"pick": "list-cmd", "run": "cmd"}` — shows list-cmd's lines (`name` or `name<tab>detail`) in `PickListView` to filter and mark, then runs cmd with the chosen names on stdin and shows its last output line in the breadcrumb. Enter takes the marked rows, or the highlighted one when none is marked
+- `{"form": "load-cmd", "run": "cmd"}` — load-cmd prints a form as JSON (`FormSpec` in `FormView.swift`), shown as text fields with completion. Enter runs cmd with `{"context": …, "values": {changed fields only}}` on stdin. The form stays open when cmd fails
 
 **Submenu options** — keys next to `_desc`:
 - `"_stay": true` — keeps Hermes open after a background command

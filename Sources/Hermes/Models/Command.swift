@@ -7,17 +7,19 @@ enum ExecutionMode {
     case interactive   // open terminal, drop into shell after
     case panel         // run, and show the output inside Hermes
     case pick          // choose rows from a list, then run with them on stdin
+    case form          // edit fields, then run with the changes on stdin
 }
 
 struct CommandSpec {
     let cmd: String
     let mode: ExecutionMode
-    let listCmd: String?  // .pick: prints the rows, "value" or "value<tab>detail"
+    let loadCmd: String?  // .pick: prints the rows, "value" or "value<tab>detail"
+                          // .form: prints a FormSpec as JSON
 
-    init(_ cmd: String, mode: ExecutionMode = .background, listCmd: String? = nil) {
+    init(_ cmd: String, mode: ExecutionMode = .background, loadCmd: String? = nil) {
         self.cmd = cmd
         self.mode = mode
-        self.listCmd = listCmd
+        self.loadCmd = loadCmd
     }
 }
 
@@ -44,6 +46,7 @@ struct DynamicTitle {
 ///   {"interactive": "agenda 24"} — terminal, drops into interactive shell after
 ///   {"panel": "mem-by-app"}      — output shown inside Hermes (R reruns it)
 ///   {"pick": "list", "run": "x"} — choose from list's lines; x gets them on stdin
+///   {"form": "load", "run": "x"} — edit the fields load prints; x gets the changes
 enum CommandEntry {
     case action(title: String, command: CommandSpec, dynamicTitle: DynamicTitle? = nil)
     case submenu(desc: String, items: [String: CommandEntry], stayOpen: Bool = false, live: LivePanel? = nil)

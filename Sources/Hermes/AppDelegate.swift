@@ -7,11 +7,37 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var viewController: HermesViewController!
     var hotKeyRef: EventHotKeyRef?
     var clickMonitor: Any?
+    private var closedByClickAt = Date.distantPast
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupStatusItem()
         setupPanel()
         registerHotKey()
+        listenForOpenRequests()
+    }
+
+    // MARK: - Open Requests
+
+    /// Another program opens Hermes at a menu by posting this distributed
+    /// notification, with the key path ("m") as its object.
+    private static let openNotification = Notification.Name("org.pancia.hermes.open")
+
+    private func listenForOpenRequests() {
+        // Immediately: AppKit holds these back while an app is not active, and
+        // Hermes almost never is.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(openRequested(_:)), name: Self.openNotification,
+            object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func openRequested(_ notification: Notification) {
+        // A click on a menu bar item while Hermes shows closes it as a click
+        // outside. Opening it again at once would make it impossible to close so.
+        if Date().timeIntervalSince(closedByClickAt) < 0.6 { return }
+        if panel.isVisible { hidePanel() }
+        let mouse = NSEvent.mouseLocation
+        showPanel(keys: (notification.object as? String ?? "").map(String.init),
+                  on: NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) })
     }
 
     // MARK: - Status Bar
@@ -65,9 +91,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    func showPanel() {
+    /// `keys` opens a submenu by its key path.
+    func showPanel(keys: [String] = [], on target: NSScreen? = nil) {
         // Center on screen
-        if let screen = NSScreen.main {
+        if let screen = target ?? NSScreen.main {
             let screenFrame = screen.frame
             let x = screenFrame.origin.x + (screenFrame.width - panel.frame.width) / 2
             let y = screenFrame.origin.y + (screenFrame.height - panel.frame.height) / 2
@@ -75,6 +102,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         viewController.prepareForShow()
+        viewController.openMenu(keys: keys)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(viewController.view)
 
@@ -83,6 +111,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self = self, self.panel.isVisible else { return }
             let screenPoint = NSEvent.mouseLocation
             if !self.panel.frame.contains(screenPoint) {
+                self.closedByClickAt = Date()
                 self.hidePanel()
             }
         }

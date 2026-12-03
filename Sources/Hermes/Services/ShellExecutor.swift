@@ -11,7 +11,7 @@ enum ShellExecutor {
             executeShell(spec.cmd)
         case .interactive:
             executeInteractive(spec.cmd)
-        case .panel, .pick:
+        case .panel, .pick, .form:
             break // shown inside Hermes; HermesViewController runs it
         }
     }
